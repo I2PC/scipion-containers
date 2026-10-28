@@ -278,11 +278,16 @@ SCIPMPI_CMD=" --bind /tmp "
 #### END OF USER CONFIGURABLE VARIABLES
 
 # Launching command
-# GUI is not always an option in compute nodes, thus X11 does not need to be there always
+#   GUI is not always an option in compute nodes, thus X11 does not need to be there always
+#   Note about HWLOC_COMPONENTS
+#       Open MPI uses hwloc to detect the hardware when mpirun starts. Its gl component attempts to query
+#       NVIDIA GPUs through the X server (via the NV-CONTROL extension). Inside the container (--containall,
+        without X authorization), that connection fails ("Authorization required...") and then hangs indefinitely.
 LAUNCH_CMD=(
   apptainer exec --nv --containall
   --env SCIPION_USER_DATA="$SCIPION_PROJDIR"
   --env SCIPION_TESTS="$SCIPION_LOCAL_TESTS"
+  --env HWLOC_COMPONENTS=-gl
   --bind "$SCIPION_PROJDIR/logs:/logs"
   --bind /run
   --bind /etc/resolv.conf
