@@ -72,12 +72,13 @@ From: ./build/apptainer-base.sif
     # 2. Install GapStop
     /scipion/scipion3 installp -p scipion-em-gapstop
 
-    # 3. Clean up: Remove the override so the container reverts to normal CUDA 11.8 detection
+    # 3. Clean up: Remove the override so conda goes back to detecting CUDA from the driver
     conda config --system --remove-key override_virtual_packages.cuda || true
 
     /scipion/scipion3 installp -p scipion-em-membrain
     /scipion/scipion3 installp -p scipion-em-motioncorr
     /scipion/scipion3 installp -p scipion-em-novactf
+    /scipion/scipion3 installp -p scipion-em-pytom_tm
     /scipion/scipion3 installp -p scipion-em-relion
     /scipion/scipion3 installp -p scipion-em-reliontomo
     /scipion/scipion3 installp -p scipion-em-sphire
@@ -111,23 +112,25 @@ From: ./build/apptainer-base.sif
     ####################################################################################################################
     if /scipion/scipion3 pip list 2>/dev/null | grep -q "tardis"; then
         echo "-> tardis detected. Downloading TARDIS pretrained models..."
-	
-	# Define a dedicated Home for Tardis in the shared location of the apptainer
-	export TARDIS_HOME="/opt/tardis_home"
+
+        # Define a dedicated Home for Tardis in the shared location of the apptainer
+        export TARDIS_HOME="/opt/tardis_home"
         mkdir -p "$TARDIS_HOME"
         # Ensure the global writing/execution rights foreach user
         chmod -R 755 "$TARDIS_HOME"
 
         conda activate tardis-0.3.10
 
-        # --- Align PyTorch with the container's CUDA 12.4 base ---
+        # --- Pin PyTorch to a CUDA 12.x build ---
         # TARDIS only requires "torch>2.0.0" (no CUDA pin), so a plain install
-        # pulls the newest wheel, which may cause errors of type Torch
-        # reports "driver too old", disables CUDA and silently runs on CPU.
-        # Reinstall a CUDA 12.4 build (2.6.0 is the newest torch shipping cu124
-        # wheels) so it matches the CUDA 12.4 base image and runs on any driver
-        # >= 12.4. The "+cu124" local tag exists only on the PyTorch index, so
-        # the pin is unambiguous; PyPI provides the pure-Python dependencies.
+        # pulls the newest wheel, which may be built for a CUDA newer than the
+        # host driver supports: Torch then reports "driver too old", disables CUDA
+        # and silently runs on CPU. Reinstall a CUDA 12.4 build (2.6.0 is the
+        # newest torch shipping cu124 wheels). The wheel bundles its own CUDA 12.4
+        # runtime, so it does not depend on the base image's CUDA 12.6 toolkit and
+        # runs on any driver supporting CUDA 12. The "+cu124" local tag exists only
+        # on the PyTorch index, so the pin is unambiguous; PyPI provides the
+        # pure-Python dependencies.
         echo "-> Reinstalling PyTorch (CUDA 12.4 build) for TARDIS GPU support..."
         pip install --force-reinstall "torch==2.6.0+cu124" \
             --index-url https://download.pytorch.org/whl/cu124 \
@@ -136,35 +139,35 @@ From: ./build/apptainer-base.sif
         python -c "import torch; print('-> TARDIS torch', torch.__version__, 'CUDA build', torch.version.cuda)"
 
         echo "--> Downloading Microtubules models..."
-	HOME="$TARDIS_HOME" python -c "from tardis_em.utils.aws import get_weights_aws; get_weights_aws('fnet_attn','32','microtubules_3d')"
-	HOME="$TARDIS_HOME" python -c "from tardis_em.utils.aws import get_weights_aws; get_weights_aws('dist','triang','2d')"
-	
-	echo "--> Downloading Membrane models..."
-	HOME="$TARDIS_HOME" python -c "from tardis_em.utils.aws import get_weights_aws; get_weights_aws('fnet_attn','32','membrane_3d')"
-	HOME="$TARDIS_HOME" python -c "from tardis_em.utils.aws import get_weights_aws; get_weights_aws('dist','triang','3d')"
-	
+        HOME="$TARDIS_HOME" python -c "from tardis_em.utils.aws import get_weights_aws; get_weights_aws('fnet_attn','32','microtubules_3d')"
+        HOME="$TARDIS_HOME" python -c "from tardis_em.utils.aws import get_weights_aws; get_weights_aws('dist','triang','2d')"
+
+        echo "--> Downloading Membrane models..."
+        HOME="$TARDIS_HOME" python -c "from tardis_em.utils.aws import get_weights_aws; get_weights_aws('fnet_attn','32','membrane_3d')"
+        HOME="$TARDIS_HOME" python -c "from tardis_em.utils.aws import get_weights_aws; get_weights_aws('dist','triang','3d')"
+
         echo "--> Downloading Actin model..."
-	HOME="$TARDIS_HOME" python -c "from tardis_em.utils.aws import get_weights_aws; get_weights_aws('fnet_attn','32','actin_3d')"
-        
+        HOME="$TARDIS_HOME" python -c "from tardis_em.utils.aws import get_weights_aws; get_weights_aws('fnet_attn','32','actin_3d')"
+
         conda deactivate
-        
-	# --- Hijack Tardis executables to enforce custom HOME ---
+
+        # --- Hijack Tardis executables to enforce custom HOME ---
         echo "-> Hijacking Tardis binaries to prevent User HOME (Errno 28) issues..."
-    
+
         # Define the path to the Conda environment's bin directory
         TARDIS_BIN_DIR="/opt/miniforge3/envs/tardis-0.3.10/bin"
-    
+
         # Iterate over the three specific Tardis tools
         for TOOL in tardis_actin tardis_mem tardis_mt; do
             TARGET_BIN="${TARDIS_BIN_DIR}/${TOOL}"
-        
+
             # Check if the binary exists to prevent build script failures
             if [ -f "$TARGET_BIN" ]; then
                 echo "--> Hijacking ${TOOL}..."
-            
+
                 # 1. Rename the original Python binary
                 mv "$TARGET_BIN" "${TARGET_BIN}_real"
-            
+
                 # 2. Create the bash wrapper exactly where Scipion expects the tool
                 cat << EOF > "$TARGET_BIN"
 #!/bin/bash
@@ -172,71 +175,71 @@ From: ./build/apptainer-base.sif
 export HOME=/opt/tardis_home
 exec "${TARGET_BIN}_real" "\$@"
 EOF
-            
+
                 # 3. Restore execution permissions to the new wrapper
                 chmod +x "$TARGET_BIN"
             else
                 echo "--> WARNING: ${TOOL} not found. (Check if the name is 'tardis_membrane' or 'tardis_microtubules' instead)."
             fi
         done
-    
+
         echo "-> Tardis binaries successfully hijacked."
 
     else
         echo "-> tardis not detected in /scipion/scipion3 pip list. Skipping TARDIS model download."
     fi
 
+#    ####################################################################################################################
+#    # Dynamo required actions: fix MCR libstdc++.so
+#    ####################################################################################################################
+#    if /scipion/scipion3 pip list 2>/dev/null | grep -q "dynamo"; then
+#        echo "-> Dynamo detected. Fixing Dynamo MCR libstdc++.so.6 link..."
+#        export PATH="/usr/local/cuda/bin:${PATH}"
+#	export LD_LIBRARY_PATH="/usr/local/cuda/lib64:${LD_LIBRARY_PATH}"
+#
+#	DYNAMO_HOME=/scipion/software/em/dynamo-1.1.532
+#
+#        if [ -z "$DYNAMO_HOME" ]; then
+#            echo "ERROR: Dynamo package detected, but Dynamo installation directory was not found under /scipion/software/em."
+#            exit 1
+#        fi
+#
+#        MCR_DIR="$DYNAMO_HOME/MCRLinux/sys/os/glnxa64"
+#
+#	# Find dynamically the system lib
+#        SYSTEM_LIB="$(find /usr/lib/x86_64-linux-gnu /usr/lib64 /lib64 /usr/lib \
+#            -name "libstdc++.so.6" -print -quit 2>/dev/null || true)"
+#
+#        if [ -z "$SYSTEM_LIB" ]; then
+#            echo "ERROR: Could not find libstdc++.so.6 in the base system."
+#            exit 1
+#        fi
+#
+#        echo "-> Dynamo home found at: $DYNAMO_HOME"
+#        echo "-> System library found at: $SYSTEM_LIB"
+#
+#        # Check that the MCR directory exists before operating
+#	if [ -d "$MCR_DIR" ]; then
+#            # Remove the old libstdc++ symlinks and files from the Dynamo MCR
+#            echo "-> Removing old libstdc++.so.6 from Dynamo..."
+#            rm -f "$MCR_DIR"/libstdc++.so.6*
+#
+#            # Copy the actual system library binary instead of symlinking
+#            # The -L flag ensures we copy the target of the symlink, not the symlink itself
+#            cp -L "$SYSTEM_LIB" "$MCR_DIR/libstdc++.so.6"
+#
+#            echo "-> Library successfully copied: $SYSTEM_LIB -> $MCR_DIR/libstdc++.so.6"
+#        else
+#            echo "ERROR: MCR directory not found at $MCR_DIR."
+#            echo "Make sure Dynamo was correctly installed before running this step."
+#            exit 1
+#        fi
+#    else
+#        echo "-> Dynamo not detected in /scipion/scipion3 pip list. Skipping Dynamo libstdc++.so.6 fix."
+#    fi
+
     ####################################################################################################################
-    # Dynamo required actions: fix MCR libstdc++.so
-    ####################################################################################################################
-    if /scipion/scipion3 pip list 2>/dev/null | grep -q "dynamo"; then
-        echo "-> Dynamo detected. Fixing Dynamo MCR libstdc++.so.6 link..."
-        export PATH="/usr/local/cuda/bin:${PATH}"
-	export LD_LIBRARY_PATH="/usr/local/cuda/lib64:${LD_LIBRARY_PATH}"
-	
-	DYNAMO_HOME=/scipion/software/em/dynamo-1.1.532
-
-        if [ -z "$DYNAMO_HOME" ]; then
-            echo "ERROR: Dynamo package detected, but Dynamo installation directory was not found under /scipion/software/em."
-            exit 1
-        fi
-
-        MCR_DIR="$DYNAMO_HOME/MCRLinux/sys/os/glnxa64"
-
-	# Find dynamically the system lib
-        SYSTEM_LIB="$(find /usr/lib/x86_64-linux-gnu /usr/lib64 /lib64 /usr/lib \
-            -name "libstdc++.so.6" -print -quit 2>/dev/null || true)"
-
-        if [ -z "$SYSTEM_LIB" ]; then
-            echo "ERROR: Could not find libstdc++.so.6 in the base system."
-            exit 1
-        fi
-
-        echo "-> Dynamo home found at: $DYNAMO_HOME"
-        echo "-> System library found at: $SYSTEM_LIB"
-
-        # Check that the MCR directory exists before operating
-	if [ -d "$MCR_DIR" ]; then
-            # Remove the old libstdc++ symlinks and files from the Dynamo MCR
-            echo "-> Removing old libstdc++.so.6 from Dynamo..."
-            rm -f "$MCR_DIR"/libstdc++.so.6*
-
-            # Copy the actual system library binary instead of symlinking
-            # The -L flag ensures we copy the target of the symlink, not the symlink itself
-            cp -L "$SYSTEM_LIB" "$MCR_DIR/libstdc++.so.6"
-
-            echo "-> Library successfully copied: $SYSTEM_LIB -> $MCR_DIR/libstdc++.so.6"
-        else
-            echo "ERROR: MCR directory not found at $MCR_DIR."
-            echo "Make sure Dynamo was correctly installed before running this step."
-            exit 1
-        fi
-    else
-        echo "-> Dynamo not detected in /scipion/scipion3 pip list. Skipping Dynamo libstdc++.so.6 fix."
-    fi
-
-    ####################################################################################################################
-    # Matplotlob required actions
+    # Matplotlib required actions
     ####################################################################################################################
     # Pre-generate Matplotlib's cache
     echo "-> Pre-generating Matplotlib's cache..."
@@ -253,32 +256,10 @@ EOF
     # so any HPC user running the container can access the weights
     ####################################################################################################################
     if [ -n "$XDG_CACHE_HOME" ]; then
-	chmod -R 755 "$XDG_CACHE_HOME"
+        chmod -R 755 "$XDG_CACHE_HOME"
     else
-	echo "WARNING: XDG_CACHE_HOME is empty, skipping chmod"
+        echo "WARNING: XDG_CACHE_HOME is empty, skipping chmod"
     fi
-
-    ####################################################################################################################
-    # Refresh the installed-versions collector (inherited from base) so the tomo
-    # image's build/apptainer-tomo-version records the full tomo stack. build.sh
-    # runs /opt/print-image-versions.sh after the build to populate that file; it
-    # queries the live image, so it lists base + tomo plugins automatically.
-    ####################################################################################################################
-cat > /opt/print-image-versions.sh <<'VEOF'
-#!/bin/sh
-echo "[system]"
-( . /etc/os-release 2>/dev/null && echo "OS: $PRETTY_NAME" )
-echo "CUDA: $(readlink -f /usr/local/cuda 2>/dev/null | sed 's#.*/##')"
-echo "Python: $(python3 --version 2>&1)"
-echo "Conda: $(conda --version 2>/dev/null)"
-echo
-echo "[scipion core]"
-/scipion/scipion3 version 2>/dev/null
-echo
-echo "[scipion / xmipp packages]"
-/scipion/scipion3 pip list 2>/dev/null | grep -iE 'scipion|xmipp' | sort
-VEOF
-chmod +x /opt/print-image-versions.sh
 
     ####################################################################################################################
     # Some cleaning
