@@ -33,17 +33,21 @@ export TZ=UTC
 export DEBIAN_FRONTEND=noninteractive
 # Add cuda lib to path
 export LD_LIBRARY_PATH="/usr/local/cuda/lib64:$LD_LIBRARY_PATH"
-# Create a symbolic link so that /usr/local/cuda points to the CUDA 12.6 installation
-ln -s /usr/local/cuda-12.6 /usr/local/cuda
+# Make sure /usr/local/cuda points to the CUDA 12.6 installation (-fn replaces the
+# link the CUDA image already ships instead of nesting a new one inside it)
+ln -sfn /usr/local/cuda-12.6 /usr/local/cuda
+# Ubuntu 24.04 images ship a default 'ubuntu' user with UID 1000; it clashes with a
+# host user of the same UID (Apptainer then resolves that UID to 'ubuntu').
+userdel -r ubuntu 2>/dev/null || true
 
 # Dependencies
 apt update
 # Utilities
 apt install -y --no-install-recommends --no-install-suggests curl git less nano gedit vim wget python3-numpy python3-dev gawk bison flex unzip
 # Compilation
-apt install -y --no-install-recommends --no-install-suggests gcc-10 g++-10 make cmake scons default-jdk rsync
+apt install -y --no-install-recommends --no-install-suggests gcc-13 g++-13 make cmake scons default-jdk rsync
 # Xmipp + Scipion libraries
-apt install -y --no-install-recommends --no-install-suggests libfftw3-dev libhdf5-dev libopenmpi-dev libsqlite3-dev libtiff5-dev
+apt install -y --no-install-recommends --no-install-suggests libfftw3-dev libhdf5-dev libopenmpi-dev libsqlite3-dev libtiff-dev
 # Slurm libraries
 apt install -y --no-install-recommends --no-install-suggests libmunge-dev libmunge2 munge
 #apt install -y --no-install-recommends --no-install-suggests unzip build-essential fakeroot devscripts equivs libjwt-dev libgtk2.0-dev libhwloc-dev libbpf-dev libdbus-1-dev libmunge-dev libmunge2 munge libyaml-0-2 libyaml-dev libjson-c-dev libhttp-parser-dev python-is-python3
@@ -53,8 +57,8 @@ apt install -y --no-install-recommends --no-install-suggests libmunge-dev libmun
 # with "no Qt platform plugin could be initialized" even though 'xcb' is listed.
 apt-get install -y xcb libffi-dev libxcb1-dev libxcb-cursor0 libxkbfile-dev qtbase5-dev libglu1-mesa libcanberra-gtk-module libcanberra-gtk3-module packagekit-gtk3-module
 
-# Create a user for SLURM
-adduser slurm
+# Create a user for SLURM (non-interactive system account; adduser would prompt)
+id slurm >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin slurm
 
 # Miniforge installation
 wget -q "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-$(uname)-$(uname -m).sh" -O miniforge.sh
@@ -73,7 +77,7 @@ PYTHON_VERSION=3.11
 # Scipion installation
 conda run -n base pip3 install --user scipion-installer scons numpy
 conda run -n base python3 -m scipioninstaller -conda -noAsk /scipion -python ${PYTHON_VERSION}
-/scipion/scipion3 run conda install -c conda-forge libstdcxx-ng
+/scipion/scipion3 run conda install -y -c conda-forge libstdcxx-ng
 
 # Scipion configuration
 printf "\n\n" | /scipion/scipion3 config --overwrite;
@@ -104,15 +108,15 @@ echo "SCIPION_LOGS = ${SCIPION_USER_DATA}/logs" >> /scipion/config/scipion.conf
 # So install a providing version only for the Python versions that need it, keyed
 # off PYTHON_VERSION. Edit SETUPTOOLS_FIX_MIN if you change PYTHON_VERSION to a
 # different interpreter (it is the first Python minor treated as "modern").
-SETUPTOOLS_FIX_MIN="3.9"
-_py_num=$(printf '%s' "$PYTHON_VERSION"      | awk -F. '{printf "%d%03d", $1, $2}')
-_min_num=$(printf '%s' "$SETUPTOOLS_FIX_MIN" | awk -F. '{printf "%d%03d", $1, $2}')
-if [ "$_py_num" -ge "$_min_num" ]; then
-    echo "Python $PYTHON_VERSION >= $SETUPTOOLS_FIX_MIN: installing setuptools<81 so pkg_resources is available"
-    /scipion/scipion3 run pip install "setuptools<81"
-else
-    echo "Python $PYTHON_VERSION < $SETUPTOOLS_FIX_MIN: keeping the environment's bundled setuptools"
-fi
+#SETUPTOOLS_FIX_MIN="3.9"
+#_py_num=$(printf '%s' "$PYTHON_VERSION"      | awk -F. '{printf "%d%03d", $1, $2}')
+#_min_num=$(printf '%s' "$SETUPTOOLS_FIX_MIN" | awk -F. '{printf "%d%03d", $1, $2}')
+#if [ "$_py_num" -ge "$_min_num" ]; then
+#    echo "Python $PYTHON_VERSION >= $SETUPTOOLS_FIX_MIN: installing setuptools<81 so pkg_resources is available"
+#    /scipion/scipion3 run pip install "setuptools<81"
+#else
+#    echo "Python $PYTHON_VERSION < $SETUPTOOLS_FIX_MIN: keeping the environment's bundled setuptools"
+#fi
 
 # Basic programs:
 # Xmipp: if the installation fails, it finds the CMakeError.log and prints it on the terminal
@@ -121,7 +125,8 @@ fi
 /scipion/scipion3 pip install scipion-em-chimera
 # /scipion/scipion3 installb deepLearningToolkit
 
-ln -s /usr/lib/x86_64-linux-gnu/libffi.so /usr/lib/x86_64-linux-gnu/libffi.so.6
+# For old ChimeraX installation (1.6.0)
+# ln -s /usr/lib/x86_64-linux-gnu/libffi.so /usr/lib/x86_64-linux-gnu/libffi.so.6
 
 # Install a collector that prints this image's installed program versions
 # (Scipion stack + system). build.sh runs it after the build and appends the
@@ -147,7 +152,7 @@ chmod +x /opt/print-image-versions.sh
 # Cleaning tasks for space optimisation
 apt clean
 apt autoclean
-apt autoremove
+apt autoremove -y
 rm -rf /var/lib/apt/lists/*
 unset DEBIAN_FRONTEND
 
