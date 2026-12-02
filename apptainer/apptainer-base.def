@@ -93,13 +93,21 @@ sed -i '/^SCIPION_USER_DATA/d' /scipion/config/scipion.conf
 echo "SCIPION_LOG = ${SCIPION_USER_DATA}/logs/scipion.log" >> /scipion/config/scipion.conf
 echo "SCIPION_LOGS = ${SCIPION_USER_DATA}/logs" >> /scipion/config/scipion.conf
 
-# Scipion font fix and explicitly locks Python to CPython to prevent the Conda dependency solver decides the "best" way to resolve the environment is to entirely uninstall standard Python (cpython) and replace it with graalpy
-/scipion/scipion3 run "conda install -y -c conda-forge tk=*=xft_* python=${PYTHON_VERSION}.*=*cpython*"
+# Lock the env to CPython so the conda solver never swaps standard Python for GraalPy.
+# Pin python_abi (e.g. 3.11=*_cp311; GraalPy builds are *_graalpy311) rather than a
+# python build string: with conda >= 26.9 a 'python=3.11.*=*cpython*' spec is kept in
+# the env history and, together with the tk xft pin, breaks later solves -- Xmipp's
+# 'conda install libstdcxx-ng icu=72' then fails with
+# "PackagesNotFoundInChannelsError: python3.11.*.*".
+PYTHON_ABI="${PYTHON_VERSION}=*_cp$(printf '%s' "$PYTHON_VERSION" | tr -d .)"
+
+# Scipion font fix (tk xft build) + CPython lock
+/scipion/scipion3 run conda install -y -c conda-forge "tk=*=xft_*" "python_abi=${PYTHON_ABI}"
 
 # GraalPy (the Python implementation for GraalVM) often has compatibility issues with libraries that rely on C extensions, such as NumPy.
 # (/opt/miniforge3/envs/scipion3/lib/jvm/graalvm.../languages/python/...)
 # To fix this, you should force a reinstallation of NumPy in your environment so that the correct standard CPython version is downloaded and/or compiled.
-/scipion/scipion3 run conda install -y --force-reinstall -c conda-forge numpy=1.24.4 python=${PYTHON_VERSION}.*=*cpython*
+/scipion/scipion3 run conda install -y --force-reinstall -c conda-forge numpy=1.24.4 "python_abi=${PYTHON_ABI}"
 
 # Scipion's framework (scipion-pyworkflow / scipion-em / scipion-app) imports
 # pkg_resources at runtime, which is provided by setuptools. Legacy Python 3.8
@@ -120,7 +128,7 @@ echo "SCIPION_LOGS = ${SCIPION_USER_DATA}/logs" >> /scipion/config/scipion.conf
 
 # Basic programs:
 # Xmipp: if the installation fails, it finds the CMakeError.log and prints it on the terminal
-/scipion/scipion3 installp -p scipion-em-xmipp -j "$(nproc)" || (find . -name "CMakeError.log" -exec cat {} + && exit 1)
+/scipion/scipion3 installp -p scipion-em-xmipp -j "$(nproc)" || { find /scipion -name "CMakeError.log" -exec cat {} + ; exit 1; }
 # ChimeraX for visualisation (installing only the Chimera plugin)
 /scipion/scipion3 pip install scipion-em-chimera
 # /scipion/scipion3 installb deepLearningToolkit
