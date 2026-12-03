@@ -61,7 +61,21 @@ From: ./build/apptainer-base.sif
     /scipion/scipion3 installp -p scipion-em-cistem
     /scipion/scipion3 installp -p scipion-em-cryocare
     /scipion/scipion3 installp -p scipion-em-deepfinder
+
+    # Dynamo: the plugin only compiles its CUDA binaries if `nvidia-smi` runs at
+    # install time; otherwise it takes a CPU-only path that still waits for
+    # cuda/cuda_compiled and always fails. `apptainer build --nv` cannot bind the
+    # host's nvidia-smi into the build (the CUDA base image has no /usr/bin/nvidia-smi
+    # to mount it on), so provide a temporary stub. Compiling needs only nvcc, not a GPU.
+    NVSMI_STUB=""
+    if ! command -v nvidia-smi >/dev/null 2>&1; then
+        printf '#!/bin/sh\necho 0\n' > /usr/local/bin/nvidia-smi
+        chmod +x /usr/local/bin/nvidia-smi
+        NVSMI_STUB=/usr/local/bin/nvidia-smi
+    fi
     /scipion/scipion3 installp -p scipion-em-dynamo
+    if [ -n "$NVSMI_STUB" ]; then rm -f "$NVSMI_STUB"; fi
+
     /scipion/scipion3 installp -p scipion-em-eman2
     /scipion/scipion3 installp -p scipion-em-emantomo
     /scipion/scipion3 installp -p scipion-em-fidder
