@@ -281,4 +281,15 @@ EOF
     apt-get clean
     rm -rf /var/lib/apt/lists/*
 
+    # Drop install-time leftovers (tens of GB). Installed software is unaffected:
+    # - conda package caches: envs hold their own copies of the files (no links into pkgs)
+    # - pip caches: /opt/cache/pip (XDG_CACHE_HOME) and /root/.cache
+    # - downloaded archives in software/em: Scipion checks install marker files,
+    #   not the archives (Dynamo's .tar alone is ~12 GB)
+    # Keep /opt/cache/fidder (pretrained model) and /opt/cache/matplotlib.
+    rm -rf /opt/miniforge3/pkgs/* /opt/cache/conda_pkgs /opt/cache/conda /opt/cache/pip
+    rm -rf /root/.cache "$INTERNAL_BUILD_TMP"
+    find /scipion/software/em -maxdepth 1 -type f \
+        \( -name "*.tar" -o -name "*.tgz" -o -name "*.tar.gz" -o -name "*.zip" \) -delete
+
 
